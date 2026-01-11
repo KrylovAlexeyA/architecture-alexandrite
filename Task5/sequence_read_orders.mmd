@@ -1,0 +1,27 @@
+sequenceDiagram
+    autonumber
+    participant UI as MES UI
+    participant API as MES API
+    participant R as Redis
+    participant DB as MES DB
+
+    UI->>API: GET /orders?status=NEW&cursor=t
+    API->>R: ZRANGE mes:orders:list:NEW by cursor/limit
+    alt cache hit
+        R-->>API: order_ids
+        API->>R: MGET mes:order:{id}
+        R-->>API: cards (maybe partial)
+        API->>DB: SELECT missing cards (if any)
+        DB-->>API: rows
+        API->>R: SET missing cards (TTL)
+        API-->>UI: 200 JSON (orders page)
+    else cache miss
+        R-->>API: nil
+        API->>DB: SELECT last N WHERE status=NEW ORDER BY created_at DESC
+        DB-->>API: rows
+        API->>R: PIPELINE: ZADD list + SET cards (TTL)
+        API-->>UI: 200 JSON
+    end
+    par refresh-ahead (async)
+        API->>R: PUBLISH refresh:list:NEW
+    end

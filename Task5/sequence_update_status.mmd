@@ -1,0 +1,27 @@
+sequenceDiagram
+    autonumber
+    participant UI as MES UI
+    participant API as MES API
+    participant DB as MES DB
+    participant R as Redis
+    participant MQ as RabbitMQ
+
+    UI->>API: POST /orders/{id}/status {new_status}
+
+    %% Транзакция в БД отдельными сообщениями
+    API->>DB: BEGIN
+    API->>DB: UPDATE orders SET status = {new_status} WHERE id = {id}
+    API->>DB: COMMIT
+    DB-->>API: OK
+
+    API-->>UI: 200
+
+    %% Публикация события (аудит/интеграции)
+    API->>MQ: publish order.status_changed(id, old_status, new_status)
+
+    %% Инвалидация кеша по ключам
+    API->>R: DEL mes:order:{id}:*
+    API->>R: DEL mes:orders:list:{old_status}
+    API->>R: DEL mes:orders:list:{new_status}
+    API->>R: HINCRBY mes:orders:counts {old_status} -1
+    API->>R: HINCRBY mes:orders:counts {new_status} +1
